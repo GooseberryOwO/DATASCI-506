@@ -106,4 +106,4 @@ Samples with at least one stall missed the mean only `r pct(with_stalls$below + 
 
 Within this model, the expected stall count was a useful guide to coverage once the stall variance share was known. When rare delays dominated the variance, an apparently stable sample could yield a narrow interval that missed the true mean. These results assume independent requests and a fixed delay per stall. In a server where stalls occur in bursts, a sample could miss a whole episode, and $(1-p)^n$ would no longer describe that risk in general.
 
-**Code and attribution** [R code and report source](https://github.com/GooseberryOwO/DATASCI-506/tree/main/project). OpenAI Codex helped debug the R code and and check the R analysis.
+**Code and attribution** [R code and report source](https://github.com/GooseberryOwO/DATASCI-506/tree/main/project). OpenAI Codex helped debug the R code and check the R analysis.
