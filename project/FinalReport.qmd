@@ -1,0 +1,109 @@
+---
+title: "Rare server stalls and coverage of the mean response time"
+author: "Yuze Jin · STATS 506 · December 9, 2026"
+format:
+  typst:
+    papersize: us-letter
+    fig-format: png
+    fontsize: 11pt
+    margin: {x: 0.82in, y: 0.72in}
+knitr:
+  opts_chunk:
+    dev: ragg_png
+execute:
+  echo: false
+  message: false
+---
+
+```{r}
+source("coverage-study.R", local = TRUE)
+library(ggplot2)
+
+pct <- function(x, digits = 2) formatC(100 * x, digits = digits, format = "f")
+matched <- subset(pairs, lambda == 1 & n_a == 20 & n_b == 100)
+single <- subset(grid, n == 20 & p == .05)
+example <- subset(decomp, n == 100 & f == .75)
+with_stalls <- example[example$group == "One or more", ]
+```
+
+## Research question
+
+Consider 20 server requests with a 5% stall probability and 100 requests with a 1% probability. Both samples average one stall, and each has about a 36% chance of seeing none. This comparison holds the expected stall count ($np$) fixed while sample size changes. Do 95% Student $t$ intervals cover the mean response time equally often? How much of any shortfall comes from samples that miss every stall?
+
+## Monte Carlo design
+
+For each request, I generated a standardized response time
+$$
+X = \sqrt{1-f}\,Z + \sqrt{f}\,\frac{B-p}{\sqrt{p(1-p)}},
+\qquad Z\sim N(0,1), \quad B\sim\mathrm{Bernoulli}(p).
+$$
+Background variation $Z$ is independent of the stall indicator $B$. The true mean is zero, the variance is one, and stalls account for a fraction $f$ of that variance. Holding $f$ fixed makes rarer stalls longer while keeping total variability the same.
+
+I crossed four sample sizes (20, 50, 100, 200), four stall probabilities (1%, 2%, 5%, 10%), and two variance shares (25%, 75%). In R, I drew 10,000 independent samples per setting (seed 506). Coverage was the fraction of intervals $\bar X \pm t_{.975,n-1} S/\sqrt n$ containing zero. Four normal controls gave `r pct(min(controls$coverage), 1)`%–`r pct(max(controls$coverage), 1)`% coverage. Simulated no-stall frequencies were within `r pct(max(abs(grid$zero - grid$expected_zero)))` percentage points of $(1-p)^n$.
+
+## Results
+
+With one expected stall, the 20- and 100-request settings gave similar coverage. When stalls contributed 25% of variance, coverage differed by `r pct(matched$difference[matched$f == .25])` percentage points (Monte Carlo SE `r pct(matched$mcse[matched$f == .25])`), with both estimates near 95%. When stalls contributed 75%, both estimates fell to `r pct(single$coverage[single$f == .75])`% (difference 0.00 points, SE `r pct(matched$mcse[matched$f == .75])`). Across all pairs matched on $np$ and $f$, the largest absolute difference was `r pct(max(abs(pairs$difference)))` points.
+
+```{r}
+#| label: fig-coverage
+#| fig-cap: "Coverage by expected stall count. Bars show pointwise 95% Monte Carlo intervals. Points sharing an expected count are offset slightly."
+#| fig-width: 7.1
+#| fig-height: 2.45
+#| fig-format: png
+#| fig-dpi: 300
+#| out-width: 100%
+g <- grid
+g$size <- factor(g$n)
+g$share <- factor(g$f, labels = c("25% of variance from stalls", "75% of variance from stalls"))
+g$position <- g$lambda * 10^((as.integer(g$size) - 2.5) * .025)
+
+ggplot(g, aes(position, 100 * coverage, shape = size, colour = size)) +
+  geom_hline(yintercept = 95, linetype = "dashed", colour = "grey45") +
+  geom_linerange(aes(ymin = 100 * (coverage - 1.96 * mcse),
+                     ymax = 100 * (coverage + 1.96 * mcse))) +
+  geom_point(size = 2) +
+  facet_wrap(~ share) +
+  scale_x_log10(breaks = c(.2, .5, 1, 2, 5, 10, 20)) +
+  scale_y_continuous(breaks = c(85, 90, 95), limits = c(83.5, 96.5)) +
+  scale_colour_manual(values = c("#154F67", "#A44420", "#477140", "#704777")) +
+  labs(x = "Expected stalls per sample (np, log scale)", y = "Coverage (%)",
+       shape = "Sample size", colour = "Sample size") +
+  theme_bw(base_size = 11) +
+  theme(legend.position = "bottom", panel.grid.minor = element_blank(),
+        legend.box.spacing = grid::unit(0, "pt"), legend.margin = margin())
+```
+
+{{< pagebreak >}}
+
+## Why the intervals miss
+
+At a 75% variance share and a 1% stall probability, coverage fell from 90.45% at $n=20$ to 85.22% at $n=100$, then rose to 89.34% at $n=200$ (@fig-coverage). 
+
+A sample that misses every stall underestimates both the mean and its uncertainty on average. Its observations have conditional mean $-\sqrt{fp/(1-p)}$ and variance $1-f$. As $n$ grows, these intervals narrow around a value below zero. But at $p=.01$, the chance of seeing no stalls falls from 82% at $n=20$ to 13% at $n=200$. These competing effects help explain the dip and recovery.
+
+```{r}
+#| label: tbl-misses
+#| tbl-cap: "Intervals missing the true mean when one stall is expected. Below and Above are percentages within each group. Excess misses are each group's contribution to the overall coverage shortfall, in percentage points."
+tab <- decomp[order(decomp$f, decomp$n, decomp$group), ]
+tab <- data.frame(
+  Share = paste0(pct(tab$f, 0), "%"),
+  n = tab$n,
+  p = paste0(pct(tab$p, 0), "%"),
+  Stalls = ifelse(tab$group == "None", "0", "1+"),
+  Frequency = paste0(pct(tab$weight, 1), "%"),
+  Below = pct(tab$below), Above = pct(tab$above),
+  Excess = sprintf("%+.2f", 100 * tab$contribution)
+)
+knitr::kable(tab, format = "pipe", align = "rrrrrrrr")
+```
+
+At $n=100$, $p=.01$, and $f=.75$, `r pct(example$weight[1], 1)`% of samples contained no stalls. Of those, `r pct(example$below[1], 1)`% produced intervals entirely below zero. Weighting the excess over the nominal 5% miss rate by the group's frequency gives $0.363 \times (40.2-5) \approx 12.8$ percentage points of excess misses.
+
+Samples with at least one stall missed the mean only `r pct(with_stalls$below + with_stalls$above)`% of the time. Their contribution was therefore negative. They offset `r pct(-example$contribution[2])` of the `r pct(example$contribution[1])` excess points from no-stall samples, leaving the observed `r pct(sum(example$contribution))`-point shortfall (@tbl-misses). At the 25% variance share the same two contributions nearly canceled, even though no-stall intervals still tended to miss on the low side.
+
+## Conclusion
+
+Within this model, the expected stall count was a useful guide to coverage once the stall variance share was known. When rare delays dominated the variance, an apparently stable sample could yield a narrow interval that missed the true mean. These results assume independent requests and a fixed delay per stall. In a server where stalls occur in bursts, a sample could miss a whole episode, and $(1-p)^n$ would no longer describe that risk in general.
+
+**Code and attribution** [R code and report source](https://github.com/GooseberryOwO/DATASCI-506/tree/main/project). OpenAI Codex helped debug the R code and and check the R analysis.
